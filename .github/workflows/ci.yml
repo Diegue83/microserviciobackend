@@ -98,9 +98,57 @@ jobs:
           path: reportes/
           retention-days: 30
 
+  bd:
+    name: Base de datos (validación del dump)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Cargar el dump en una MariaDB temporal
+        run: |
+          # Contraseña aleatoria de un contenedor efímero que se destruye al terminar el job
+          CLAVE="$(openssl rand -hex 16)"
+          echo "::add-mask::$CLAVE"
+          echo "CLAVE=$CLAVE" >> "$GITHUB_ENV"
+          docker run -d --name bd -e MARIADB_ROOT_PASSWORD="$CLAVE" -e MARIADB_DATABASE=dbgestor \
+            -v "$PWD/db:/docker-entrypoint-initdb.d:ro" mariadb:11.4
+          for i in $(seq 1 60); do
+            docker exec bd healthcheck.sh --connect --innodb_initialized >/dev/null 2>&1 \
+              && docker exec bd mariadb -uroot -p"$CLAVE" -e "SELECT 1 FROM dbgestor.usuario LIMIT 1" >/dev/null 2>&1 && break
+            sleep 2
+          done
+          docker logs bd 2>&1 | grep -iE "error|warning" | grep -viE "aria|innodb: (buffer|page)" || true
+
+      - name: Validar estructura y datos
+        run: |
+          q() { docker exec bd mariadb -uroot -p"$CLAVE" -N -e "$1"; }
+          TABLAS=$(q "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='dbgestor'")
+          {
+            echo "### Validación del dump db/"
+            echo "Tablas en dbgestor: $TABLAS"
+            echo '```'
+            q "SELECT table_name, table_rows FROM information_schema.tables WHERE table_schema='dbgestor' ORDER BY table_name"
+            echo "Llaves foráneas: $(q "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='dbgestor'")"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY" | tee reporte-bd.md
+          for t in asignaciones comentarios hibernate_sequence proyectos tareas usuario; do
+            test "$(q "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='dbgestor' AND table_name='$t'")" -eq 1 \
+              || { echo "::error::Falta la tabla $t"; exit 1; }
+          done
+          test "$TABLAS" -eq 6
+
+      - name: Reporte de la base de datos
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reporte-bd
+          path: reporte-bd.md
+          retention-days: 30
+
   imagen:
     name: Imagen Docker (arm64) → GHCR
-    needs: [build-test-calidad, sast]
+    needs: [build-test-calidad, sast, bd]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04-arm
     permissions:

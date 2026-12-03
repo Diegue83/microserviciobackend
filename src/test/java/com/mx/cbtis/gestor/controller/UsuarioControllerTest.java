@@ -49,7 +49,9 @@ class UsuarioControllerTest {
 		mvc.perform(post("/getUsuarioLogin").contentType(MediaType.APPLICATION_JSON).content(USUARIO_JSON))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.id_usuario").value(131))
-				.andExpect(jsonPath("$.nombre").value("Ana"));
+				.andExpect(jsonPath("$.nombre").value("Ana"))
+				// Seguridad: la contraseña no se expone en la respuesta
+				.andExpect(jsonPath("$.contrasena").doesNotExist());
 	}
 
 	@Test
@@ -105,6 +107,7 @@ class UsuarioControllerTest {
 		mvc.perform(post("/buscarUsuarios"))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.length()").value(2))
-				.andExpect(jsonPath("$[0].nombre").value("Ana"));
+				.andExpect(jsonPath("$[0].nombre").value("Ana"))
+				.andExpect(jsonPath("$[0].contrasena").doesNotExist());
 	}
 }
